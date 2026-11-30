@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>ledger</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
+    form { display: flex; gap: .5rem; margin-bottom: 1rem; }
+    input { padding: .3rem; }
+    table { width: 100%; border-collapse: collapse; }
+    td, th { border-bottom: 1px solid #ddd; padding: .3rem; text-align: left; }
+    #status { font-family: monospace; }
+    .err { color: #b00; }
+  </style>
+</head>
+<body>
+  <h1>ledger</h1>
+  <p>API: <code id="api"></code> · <span id="status">…</span></p>
+
+  <form id="new">
+    <input name="amount" placeholder="12.50" required>
+    <input name="currency" value="USD" size="4" required>
+    <input name="description" placeholder="description">
+    <button>Add</button>
+  </form>
+
+  <table>
+    <thead><tr><th>Amount</th><th>Description</th><th>Created</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <script>
+    // Override with ?api=http://host:port
+    const API = new URLSearchParams(location.search).get("api") || "http://localhost:8000";
+    document.getElementById("api").textContent = API;
+    const status = document.getElementById("status");
+
+    function fail(err) {
+      status.textContent = "error: " + err.message + " (open DevTools > Console)";
+      status.className = "err";
+    }
+
+    async function load() {
+      const health = await (await fetch(API + "/health")).json();
+      status.textContent = health.status + " · version " + health.version;
+      status.className = "";
+      const txs = await (await fetch(API + "/transactions")).json();
+      document.getElementById("rows").innerHTML = txs.map(t =>
+        `<tr><td>${t.amount} ${t.currency}</td><td></td><td>${new Date(t.created_at).toLocaleString()}</td></tr>`
+      ).join("");
+      // Set description as text, never as HTML.
+      [...document.querySelectorAll("#rows tr")].forEach((tr, i) => tr.children[1].textContent = txs[i].description);
+    }
+
+    document.getElementById("new").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = Object.fromEntries(new FormData(e.target));
+      try {
+        const r = await fetch(API + "/transactions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (!r.ok) throw new Error("HTTP " + r.status + " " + (await r.text()));
+        e.target.amount.value = "";
+        e.target.description.value = "";
+        await load();
+      } catch (err) { fail(err); }
+    });
+
+    load().catch(fail);
+  </script>
+</body>
+</html>

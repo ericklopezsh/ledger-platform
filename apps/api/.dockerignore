@@ -1,0 +1,11 @@
+# Allowlist: ignore everything, then let in only what the build needs.
+# New files (.env, keys, notes) stay out by default.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+
+# Host-compiled bytecode inside src/
+**/__pycache__
+**/*.py[cod]
