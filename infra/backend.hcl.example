@@ -1,0 +1,6 @@
+# Written by bootstrap/bootstrap.sh as infra/backend.hcl (git-ignored).
+# No secrets: names only. Auth is your `az login` session, or OIDC in CI.
+resource_group_name  = "rg-ledger-tfstate"
+storage_account_name = "stledgertf<hash>"
+container_name       = "tfstate"
+use_azuread_auth     = true

@@ -47,3 +47,6 @@ build/
 .idea/
 *.swp
 .DS_Store
+
+# --- Terraform backend: names tied to a subscription ---
+infra/backend.hcl
