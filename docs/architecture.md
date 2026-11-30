@@ -66,7 +66,7 @@ flowchart TB
   internet((Internet))
   subgraph vnet["vnet-aks 10.110.0.0/16"]
     subgraph snet["snet-nodes 10.110.1.0/24"]
-      node["node 10.110.1.4<br/>F4als_v7 · Azure Linux"]
+      n1["node 10.110.1.4<br/>F4als_v7 · Azure Linux"]
     end
   end
   subgraph overlay["pod CIDR 10.244.0.0/16 (overlay, not in the VNet)"]
@@ -74,9 +74,9 @@ flowchart TB
   end
   svc["service CIDR 10.0.0.0/16<br/>kube-proxy / Cilium rules only"]
   lb["Standard LB + public IP<br/>(node RG, owned by AKS)"]
-  internet -- "ingress (app routing)" --> lb --> node
-  node -- "egress, SNAT" --> lb
-  node --- pods
+  internet -- "ingress (app routing)" --> lb --> n1
+  n1 -- "egress, SNAT" --> lb
+  n1 --- pods
   pods --- svc
 ```
 
@@ -151,7 +151,7 @@ flowchart LR
     kl[kubelet identity]
   end
   hum["Entra group<br/>ledger-aks-admins"]
-  p -- "Reader · Blob Data Reader" --> sub[(subscription / state)]
+  p -- "Reader · Blob Data Reader" --> sub[("subscription / state")]
   a -- "Contributor · RBAC Admin (conditioned) · Blob Data Contributor" --> sub
   c -- "AcrPush" --> acr[(ACR)]
   kl -- "AcrPull" --> acr

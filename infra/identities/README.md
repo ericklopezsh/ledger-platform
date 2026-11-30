@@ -1,14 +1,35 @@
-# Layer 0 · GitHub OIDC identities (planned)
+# Layer 0 · GitHub OIDC identities
 
-One user-assigned managed identity per job, each with a federated credential and the smallest role that job needs. GitHub exchanges its short-lived OIDC token for an Entra token: **no client secret anywhere**.
+**Status:** planned · **Applied by:** a human, once (the pipeline can't create the identity it logs in with).
 
-| Identity | Federated subject | Role | Scope |
-|---|---|---|---|
-| `id-tf-plan` | `repo:<owner>/ledger-platform:pull_request` | Reader + Storage Blob Data Reader | Subscription / state |
-| `id-tf-apply` | `repo:<owner>/ledger-platform:environment:prod` | Contributor + User Access Administrator (conditioned) | Project RGs |
-| `id-ci-push` | `repo:<owner>/ledger-platform:ref:refs/heads/main` | AcrPush | ACR |
-| `id-cd-deploy` | `repo:<owner>/ledger-platform:environment:prod` | AKS RBAC Writer | `ledger-*` namespaces |
+One user-assigned managed identity per pipeline job, each with federated credentials and the smallest role it needs. GitHub's short-lived OIDC token is exchanged for an Entra token: **no client secret anywhere**. Why: [ADR 0002](../../docs/adr/0002-oidc-over-stored-secrets.md).
 
-Resources: `azurerm_user_assigned_identity`, `azurerm_federated_identity_credential`, `azurerm_role_assignment`.
+## Resources
 
-Drill: a subject that doesn't match the branch/environment → `AADSTS700213: No matching federated identity record found`.
+| Resource | Count | Notes |
+|---|---|---|
+| `azurerm_resource_group` `rg-ledger-identities` | 1 | Outlives every other layer except bootstrap |
+| `azurerm_user_assigned_identity` | 5 | `id-tf-plan`, `id-tf-apply`, `id-ci-push`, `id-cd-deploy`, `id-platform` |
+| `azurerm_federated_identity_credential` | 7 | Subjects in [pipelines.md](../../docs/pipelines.md#oidc-subjects), issuer `https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange` |
+| `azurerm_role_assignment` | 5 | Subscription and state-account scoped roles (below) |
+
+## Roles assigned here
+
+| Identity | Role | Scope |
+|---|---|---|
+| `id-tf-plan` | Reader | Subscription |
+| `id-tf-plan` | Storage Blob Data Reader | State storage account |
+| `id-tf-apply` | Contributor | Subscription |
+| `id-tf-apply` | Role Based Access Control Administrator, **conditioned** to AcrPull, AcrPush, Key Vault Secrets User, Network Contributor, AKS RBAC Writer, AKS RBAC Cluster Admin | Subscription |
+| `id-tf-apply` | Storage Blob Data Contributor | State storage account |
+
+Roles on resources that belong to upper layers (AcrPush on the ACR, namespace roles on the cluster) are assigned **in those layers**, reading these identities' principal IDs from this state.
+
+## Inputs / outputs
+
+| Inputs | `github_owner`, `github_repo` (`ledger-platform`), `tfstate_storage_account` |
+|---|---|
+| Outputs | `client_ids` (map, → GitHub variables `AZURE_CLIENT_ID_*`), `principal_ids` (map, → read by `shared` and `cluster`) |
+
+## Drill
+Change a subject to `refs/heads/dev` → the job fails with `AADSTS700213: No matching federated identity record found`. Read the claim GitHub sent, fix the subject.

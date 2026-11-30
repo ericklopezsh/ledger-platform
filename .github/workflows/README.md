@@ -1,13 +1,12 @@
-# Workflows (planned)
+# Workflows
 
-All Azure access goes through OIDC (`permissions: id-token: write` + `azure/login` with a client ID, no secret). Identities live in [`infra/identities/`](../../infra/identities/).
+**Status:** planned. Full design with diagrams: [docs/pipelines.md](../../docs/pipelines.md).
 
-| Workflow | Trigger | Steps | Identity |
-|---|---|---|---|
-| `infra.yml` | PR touching `infra/` | `fmt -check` · `validate` · `tflint` · `trivy config` · `plan` → PR comment | `id-tf-plan` (read only) |
-| `infra.yml` | merge to `main` | apply the **reviewed plan** (artifact) after approval in environment `prod` | `id-tf-apply` |
-| `infra.yml` | `schedule` daily | `plan -detailed-exitcode` → alert on drift | `id-tf-plan` |
-| `ci.yml` | PR / merge touching `apps/` | pytest · docker build · `trivy image` (fail on CRITICAL) · SBOM (syft) · push `:<sha>` · `cosign sign` keyless → digest | `id-ci-push` (AcrPush) |
-| `cd.yml` | after `ci.yml` on `main` | `helm upgrade` by digest → `ledger-dev` · smoke `/health` · approval · same digest → `ledger-prod` | `id-cd-deploy` (AKS RBAC Writer, namespace) |
+| File | Does | Identity |
+|---|---|---|
+| `ci.yml` | pytest · build · trivy image · SBOM · push `:sha` · cosign sign | `id-ci-push` |
+| `cd.yml` | helm by digest → `ledger-dev` · smoke · approval → `ledger-prod` | `id-cd-deploy` |
+| `platform.yml` | Kyverno + policies, OTel Collector, Grafana LGTM | `id-platform` |
+| `infra.yml` | PR: checks + plan · merge: approved apply · daily drift · session up/down | `id-tf-plan`, `id-tf-apply` |
 
-Rules: plan on PR, apply on merge, nobody applies from a laptop · build once, deploy many (same digest dev → prod) · `concurrency` per state so two applies never race.
+Every job: `permissions: { id-token: write, contents: read }` plus only what it needs (`pull-requests: write` to comment the plan). Actions pinned by commit SHA.

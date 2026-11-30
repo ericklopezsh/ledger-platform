@@ -1,11 +1,19 @@
-# platform/kyverno · admission policies (planned)
+# platform/kyverno · admission policies
 
-Installed with Helm on the cluster (layer 4). Every policy starts in `Audit`, moves to `Enforce` once the reports are clean.
+**Status:** planned. Installed by `platform.yml` with the official Helm chart into namespace `kyverno`. Policy rules and rationale: [docs/security.md](../../docs/security.md#admission-policies-kyverno).
 
-| Policy | Blocks |
-|---|---|
-| `verify-images` | Images not signed by our `ci.yml` (cosign keyless, GitHub OIDC issuer) |
-| `restrict-registries` | Any registry other than our ACR |
-| `disallow-latest-tag` | `:latest` or tag-only references |
-| `require-non-root` | Containers that may run as root |
-| `require-requests-limits` | Pods without CPU/memory requests and limits |
+```
+values.yaml                         chart values: admission controller SA annotated with id-kyverno client ID
+policies/
+  verify-images.yaml                cosign keyless: issuer GitHub, subject ci.yml@refs/heads/main
+  restrict-registries.yaml
+  disallow-latest-tag.yaml
+  require-non-root.yaml
+  require-requests-limits.yaml
+```
+
+- Scope: namespaces labelled `ledger.platform/managed=true` (`ledger-dev`, `ledger-prod`). System namespaces are excluded.
+- Rollout: `Audit` → read `kubectl get policyreport -A` → `Enforce`.
+- Kyverno reads signatures from the ACR with its own Workload Identity (`id-kyverno`, AcrPull), not the kubelet's.
+
+**Done when:** an image pushed by hand (unsigned) is rejected in `ledger-dev`; the same code shipped by `ci.yml` is admitted.
