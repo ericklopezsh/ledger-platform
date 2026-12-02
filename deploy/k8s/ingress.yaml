@@ -1,0 +1,20 @@
+# App routing add-on (managed NGINX). No host: answers on the ingress public IP.
+#   kubectl get ingress -n ledger-dev   -> ADDRESS
+# /api/* reaches the api unchanged; the api serves its routes under /api too.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ledger
+spec:
+  ingressClassName: webapprouting.kubernetes.azure.com
+  rules:
+    - http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service: { name: api, port: { name: http } }
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: web, port: { name: http } }

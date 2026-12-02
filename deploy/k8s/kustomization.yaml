@@ -1,0 +1,23 @@
+# kubectl apply -k deploy/k8s
+# Set the images first (digests from `az acr manifest list-metadata` or the ci.yml summary):
+#   kustomize edit set image ledger-api=<acr>.azurecr.io/ledger-api@sha256:<digest>
+#   kustomize edit set image ledger-web=<acr>.azurecr.io/ledger-web@sha256:<digest>
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ledger-dev
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - api-deployment.yaml
+  - api-service.yaml
+  - web-deployment.yaml
+  - web-service.yaml
+  - ingress.yaml
+  - networkpolicy.yaml
+images:
+  - name: ledger-api
+    newName: acrledgerREPLACE.azurecr.io/ledger-api
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  - name: ledger-web
+    newName: acrledgerREPLACE.azurecr.io/ledger-web
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
