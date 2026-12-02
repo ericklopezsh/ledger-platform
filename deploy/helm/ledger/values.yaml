@@ -1,0 +1,46 @@
+# Defaults shared by every environment. values-<env>.yaml overrides; cd.yml sets
+# the registry, digests, version and identities with --set.
+
+image:
+  registry: "" # <acr>.azurecr.io (required)
+
+# Shown by /health. cd.yml sets the commit SHA.
+appVersion: dev
+
+environment: dev
+logLevel: INFO
+
+api:
+  image:
+    repository: ledger-api
+    digest: "" # sha256:... (required: no tag-only deploys)
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 256Mi }
+
+web:
+  image:
+    repository: ledger-web
+    digest: ""
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 64Mi }
+
+# id-ledger-api client ID (terraform output workload_identities in shared).
+# Empty: no Workload Identity, no Key Vault mount, signing off.
+workloadIdentity:
+  clientId: ""
+
+# Created by platform.yml (CRDs are outside id-cd-deploy's role). The api mounts it.
+keyVault:
+  secretProviderClass: ledger-api-kv
+  mountPath: /mnt/secrets
+
+otel:
+  enabled: true
+  endpoint: http://otel-collector.observability.svc.cluster.local:4318
+
+ingress:
+  enabled: true
+  className: webapprouting.kubernetes.azure.com
+  host: "" # empty: any host (the ingress IP)

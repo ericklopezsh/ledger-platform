@@ -1,0 +1,65 @@
+{{- $wi := ne .Values.workloadIdentity.clientId "" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  labels:
+    app: api
+    {{- include "ledger.labels" . | nindent 4 }}
+spec:
+  replicas: 1 # in-memory state
+  selector:
+    matchLabels: { app: api }
+  template:
+    metadata:
+      labels:
+        app: api
+        {{- include "ledger.labels" . | nindent 8 }}
+        {{- if $wi }}
+        azure.workload.identity/use: "true" # the WI webhook injects the projected token
+        {{- end }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: ledger-api
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: api
+          image: {{ include "ledger.image" (dict "root" . "name" "api" "image" .Values.api.image) }}
+          ports:
+            - { name: http, containerPort: 8000 }
+          envFrom:
+            - configMapRef: { name: ledger-api }
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+          securityContext:
+            {{- include "ledger.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            {{- if $wi }}
+            - { name: secrets, mountPath: {{ .Values.keyVault.mountPath }}, readOnly: true }
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+        {{- if $wi }}
+        # Secrets Store CSI: the driver fetches the secret from Key Vault with
+        # this pod's Workload Identity and mounts it as a file. No Kubernetes Secret.
+        - name: secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: {{ .Values.keyVault.secretProviderClass }}
+        {{- end }}
