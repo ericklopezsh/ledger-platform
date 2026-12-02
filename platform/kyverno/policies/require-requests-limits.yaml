@@ -1,0 +1,21 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-requests-limits
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    namespaceSelector:
+      matchLabels: { ledger.platform/managed: "true" }
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  validations:
+    - expression: >-
+        object.spec.containers.all(c,
+          c.?resources.?requests.?cpu.hasValue()
+          && c.?resources.?requests.?memory.hasValue()
+          && c.?resources.?limits.?memory.hasValue())
+      message: "every container needs CPU and memory requests and a memory limit (one 8 GiB node is shared by everything)"

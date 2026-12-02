@@ -1,0 +1,17 @@
+# App namespaces and their Key Vault binding. Applied by platform.yml (id-platform):
+# id-cd-deploy is namespace-scoped, so it can't create namespaces, and AKS RBAC
+# Writer doesn't cover CRDs like SecretProviderClass.
+# Variables are filled by envsubst: KEY_VAULT_NAME, TENANT_ID, LEDGER_API_CLIENT_ID.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ledger-dev
+  labels:
+    ledger.platform/managed: "true" # selects Kyverno policies
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ledger-prod
+  labels:
+    ledger.platform/managed: "true"

@@ -1,0 +1,31 @@
+# kyverno/kyverno chart. Sized for one 8 GiB node (ADR 0006).
+# The admission controller reads cosign signatures from the ACR as id-kyverno
+# (AcrPull) through Workload Identity: SA annotation + pod label below. The
+# federated credential (cluster layer) trusts
+# system:serviceaccount:kyverno:kyverno-admission-controller.
+# platform.yml sets the client ID: --set admissionController.rbac.serviceAccount.annotations.azure\.workload\.identity/client-id=...
+
+admissionController:
+  replicas: 1
+  podLabels:
+    azure.workload.identity/use: "true"
+  rbac:
+    serviceAccount:
+      name: kyverno-admission-controller
+  container:
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits: { memory: 384Mi }
+
+backgroundController:
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 128Mi }
+
+reportsController: # writes the PolicyReports read during the Audit phase
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 128Mi }
+
+cleanupController:
+  enabled: false # no cleanup policies here

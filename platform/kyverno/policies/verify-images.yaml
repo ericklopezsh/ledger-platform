@@ -1,0 +1,44 @@
+# Images from our ACR must carry a cosign keyless signature made by ci.yml on main.
+# envsubst: ACR_LOGIN_SERVER, GITHUB_REPOSITORY (owner/repo), KYVERNO_ACTION (Audit | Deny)
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: verify-images
+spec:
+  validationActions:
+    - ${KYVERNO_ACTION}
+  webhookConfiguration:
+    timeoutSeconds: 30 # fetching signatures from the registry takes a moment
+  evaluation:
+    background:
+      enabled: false # signatures are checked at admission
+  matchConstraints:
+    namespaceSelector:
+      matchLabels: { ledger.platform/managed: "true" } # ledger-dev, ledger-prod; system namespaces never match
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  matchImageReferences:
+    - glob: "${ACR_LOGIN_SERVER}/*"
+  # Kyverno logs in to the ACR with its own Workload Identity (id-kyverno, AcrPull).
+  credentials:
+    providers: [azure]
+  validationConfigurations:
+    required: true
+    verifyDigest: true
+    mutateDigest: false # images already come by digest
+  attestors:
+    - name: ci
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subject: https://github.com/${GITHUB_REPOSITORY}/.github/workflows/ci.yml@refs/heads/main
+        ctlog:
+          url: https://rekor.sigstore.dev
+  validations:
+    - expression: >-
+        images.containers.map(image, verifyImageSignatures(image, [attestors.ci])).all(e, e > 0)
+      message: "image is not signed by ci.yml on main (cosign keyless)"
