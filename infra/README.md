@@ -5,9 +5,9 @@ One Terraform root per layer, **one state per layer**, because each has its own 
 | Layer | Folder | Contains | Applied by | Lifecycle | Status |
 |---|---|---|---|---|:-:|
 | 0 · Bootstrap | [`bootstrap/`](bootstrap/) | State storage account (script) | Human | Once | ✅ |
-| 0 · Identities | [`identities/`](identities/) | GitHub OIDC identities | Human | Once | ⬜ |
-| 2 · Shared | [`shared/`](shared/) | ACR · Key Vault · workload identities | `infra.yml` | Whole project | 🟨 ACR done |
-| 3 · Cluster | [`cluster/`](cluster/) | VNet · AKS · cluster-scoped roles | `infra.yml` | **Every session** | 🟨 v1 done |
+| 0 · Identities | [`identities/`](identities/) | GitHub OIDC identities | Human | Once | 🟨 written |
+| 2 · Shared | [`shared/`](shared/) | ACR · Key Vault · workload identities | `infra.yml` | Whole project | 🟨 KV written |
+| 3 · Cluster | [`cluster/`](cluster/) | VNet · AKS · cluster-scoped roles | `infra.yml` | **Every session** | 🟨 v2 written |
 | — | [`modules/vnet/`](modules/vnet/) | VNet + subnets + optional NSGs | — | — | ✅ |
 
 Layer 1 (hub-spoke network, firewall, private DNS) is designed but not built: see [architecture.md §8](../docs/architecture.md#8-what-the-lab-leaves-out).
@@ -17,6 +17,8 @@ Layer 1 (hub-spoke network, firewall, private DNS) is designed but not built: se
 ```bash
 az login
 export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+export TF_VAR_github_owner=<owner>
+export TF_VAR_admin_group_object_id=$(az ad group show -g ledger-aks-admins --query id -o tsv)
 export TF_VAR_tfstate_storage_account=$(awk -F'"' '/storage_account_name/{print $2}' infra/backend.hcl)
 
 LOCATION=eastus2 infra/bootstrap/bootstrap.sh       # 0 · writes infra/backend.hcl (git-ignored)

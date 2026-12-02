@@ -24,3 +24,12 @@ output "cluster_identity_principal_id" {
 output "get_credentials_command" {
   value = "az aks get-credentials -g ${azurerm_resource_group.this.name} -n ${azurerm_kubernetes_cluster.this.name} --overwrite-existing && kubelogin convert-kubeconfig -l azurecli"
 }
+
+output "oidc_issuer_url" {
+  description = "Trusted by the workload federated credentials. New URL with every cluster."
+  value       = azurerm_kubernetes_cluster.this.oidc_issuer_url
+}
+
+output "cluster_id" {
+  value = azurerm_kubernetes_cluster.this.id
+}

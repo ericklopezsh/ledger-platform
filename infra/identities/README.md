@@ -1,6 +1,6 @@
 # Layer 0 · GitHub OIDC identities
 
-**Status:** planned · **Applied by:** a human, once (the pipeline can't create the identity it logs in with).
+**Status:** written, not applied yet · **Applied by:** a human, once (the pipeline can't create the identity it logs in with).
 
 One user-assigned managed identity per pipeline job, each with federated credentials and the smallest role it needs. GitHub's short-lived OIDC token is exchanged for an Entra token: **no client secret anywhere**. Why: [ADR 0002](../../docs/adr/0002-oidc-over-stored-secrets.md).
 
@@ -20,7 +20,7 @@ One user-assigned managed identity per pipeline job, each with federated credent
 | `id-tf-plan` | Reader | Subscription |
 | `id-tf-plan` | Storage Blob Data Reader | State storage account |
 | `id-tf-apply` | Contributor | Subscription |
-| `id-tf-apply` | Role Based Access Control Administrator, **conditioned** to AcrPull, AcrPush, Key Vault Secrets User, Network Contributor, AKS RBAC Writer, AKS RBAC Cluster Admin | Subscription |
+| `id-tf-apply` | Role Based Access Control Administrator, **conditioned** to AcrPull, AcrPush, Key Vault Secrets User, Key Vault Secrets Officer, Network Contributor, AKS RBAC Writer, AKS RBAC Cluster Admin, AKS Cluster User Role | Subscription |
 | `id-tf-apply` | Storage Blob Data Contributor | State storage account |
 
 Roles on resources that belong to upper layers (AcrPush on the ACR, namespace roles on the cluster) are assigned **in those layers**, reading these identities' principal IDs from this state.
@@ -33,3 +33,15 @@ Roles on resources that belong to upper layers (AcrPush on the ACR, namespace ro
 
 ## Drill
 Change a subject to `refs/heads/dev` → the job fails with `AADSTS700213: No matching federated identity record found`. Read the claim GitHub sent, fix the subject.
+
+## Apply (by hand, once)
+
+```bash
+export TF_VAR_github_owner=<owner>
+export TF_VAR_tfstate_storage_account=$(awk -F'"' '/storage_account_name/{print $2}' infra/backend.hcl)
+terraform -chdir=infra/identities init -backend-config=../backend.hcl
+terraform -chdir=infra/identities apply
+terraform -chdir=infra/identities output -raw github_variables_command   # gh variable set ...
+```
+
+Then create GitHub environments `dev` and `prod` (prod: required reviewer, `main` only) and run the `oidc-smoke` workflow from `main`. Every job green = step 1 done.

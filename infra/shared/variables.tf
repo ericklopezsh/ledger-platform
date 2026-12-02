@@ -24,3 +24,18 @@ variable "tags" {
     managed-by = "terraform"
   }
 }
+
+variable "tfstate_storage_account" {
+  description = "Storage account holding the state (from infra/backend.hcl). Used to read the identities layer's outputs."
+  type        = string
+}
+
+variable "tfstate_resource_group" {
+  type    = string
+  default = "rg-ledger-tfstate"
+}
+
+variable "admin_group_object_id" {
+  description = "Entra group ledger-aks-admins. Gets Key Vault Secrets Officer to create the app secret by hand. A group, not the caller: in CI the caller is id-tf-apply."
+  type        = string
+}

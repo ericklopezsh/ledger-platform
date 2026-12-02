@@ -15,13 +15,13 @@ variable "location" {
 }
 
 variable "node_vm_size" {
-  description = "Node size. Trial quota is 4 vCPU and there is no B-series: F2als_v7 = 2 vCPU, 4 GiB."
+  description = "Node size. Trial quota is 4 vCPU: F4als_v7 = 4 vCPU, 8 GiB, the whole quota (ADR 0006)."
   type        = string
-  default     = "Standard_F2als_v7"
+  default     = "Standard_F4als_v7"
 }
 
 variable "node_count" {
-  description = "Nodes in the system pool. 1 to stay inside the 4 vCPU quota (and to leave room for a surge node on upgrade)."
+  description = "Nodes in the system pool. 1: an F4als_v7 already uses the whole 4 vCPU quota."
   type        = number
   default     = 1
 }
@@ -34,4 +34,15 @@ variable "tags" {
     layer      = "cluster"
     managed-by = "terraform"
   }
+}
+
+variable "admin_group_object_id" {
+  description = "Entra group ledger-aks-admins: humans with cluster admin through Azure RBAC"
+  type        = string
+}
+
+variable "app_namespaces" {
+  description = "Namespaces where id-cd-deploy can write and the api ServiceAccount is federated"
+  type        = list(string)
+  default     = ["ledger-dev", "ledger-prod"]
 }

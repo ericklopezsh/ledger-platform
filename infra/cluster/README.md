@@ -2,11 +2,7 @@
 
 **Lifecycle:** created at the start of a session, destroyed at the end (`infra.yml` session up/down).
 
-## Today (v1)
-
-VNet `10.110.0.0/16` + `snet-nodes`, AKS Free tier, 1 × F2als_v7, Azure CNI Overlay, Entra ID + Azure RBAC, no local accounts. Roles: kubelet → AcrPull, cluster identity → Network Contributor on the subnet, the caller → AKS RBAC Cluster Admin.
-
-## Target (v2)
+## v2 (current)
 
 | Change | Terraform | Why |
 |---|---|---|
@@ -18,9 +14,10 @@ VNet `10.110.0.0/16` + `snet-nodes`, AKS Free tier, 1 × F2als_v7, Azure CNI Ove
 | Human access by group | `admin_group_object_id` variable instead of the caller | In CI the caller is `id-tf-apply`, not a person |
 | `id-cd-deploy` → AKS RBAC Writer | Scope `<cluster id>/namespaces/ledger-dev` and `…/ledger-prod` | Namespaced deploys only |
 | `id-platform` → AKS RBAC Cluster Admin | Cluster | Installs CRDs and webhooks |
+| `id-cd-deploy`, `id-platform`, `id-tf-plan` → AKS Cluster User Role | Cluster | `az aks get-credentials` is a management-plane action the Kubernetes roles don't cover; azurerm needs it to refresh the cluster in a plan |
 | Federated credentials | `id-ledger-api` → `system:serviceaccount:ledger-dev:ledger-api` and `ledger-prod`; `id-kyverno` → `system:serviceaccount:kyverno:kyverno-admission-controller` | Bound to this cluster's `oidc_issuer_url` |
 
 Reads: `shared` (ACR, Key Vault, workload identities) and `identities` (principal IDs) through `terraform_remote_state`.
 
 ## Outputs
-`cluster_name`, `resource_group`, `node_resource_group`, `oidc_issuer_url`, `kubelet_object_id`, `cluster_identity_principal_id`, `get_credentials_command`.
+`cluster_name`, `cluster_id`, `resource_group`, `node_resource_group`, `oidc_issuer_url`, `kubelet_object_id`, `cluster_identity_principal_id`, `get_credentials_command`.

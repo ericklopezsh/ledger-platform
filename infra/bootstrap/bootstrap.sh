@@ -5,7 +5,7 @@
 #   rg-ledger-tfstate          resource group, never destroyed with the other layers
 #   stledgertf<suffix>         storage account: no public blobs, no account keys, versioning on
 #   tfstate                    blob container, one blob (key) per Terraform root
-#   Storage Blob Data Contributor for you on the account (data plane access)
+#   Storage Blob Data Contributor for the caller on the account (data plane access)
 # and writes infra/backend.hcl (git-ignored), shared by every Terraform root.
 #
 # Usage:
@@ -91,8 +91,8 @@ az storage container-rm create \
   --public-access off \
   --output none
 
-# 5. Data plane access for you. Owner manages the account, but reading and
-#    writing blobs needs a data role. Classic interview question.
+# 5. Data plane access for the caller. Owner manages the account, but reading and
+#    writing blobs needs a data role (management plane vs data plane).
 SA_ID="$(az storage account show --name "$SA" --resource-group "$RG" --query id -o tsv)"
 ME="$(az ad signed-in-user show --query id -o tsv)"
 ROLE="Storage Blob Data Contributor"
