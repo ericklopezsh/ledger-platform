@@ -1,0 +1,56 @@
+# Step 1 "done when": every GitHub OIDC identity can log in to Azure with no secret.
+# Manual only. Each job asks for the subject its identity trusts:
+#   no environment  -> repo:<owner>/<repo>:ref:refs/heads/main
+#   environment: X  -> repo:<owner>/<repo>:environment:X
+# Run it from main. A mismatch fails with AADSTS700213 (see docs/runbook.md).
+name: oidc-smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write # lets the job request the GitHub OIDC token
+  contents: read
+
+jobs:
+  branch-main:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        client: [TF_PLAN, CI_PUSH]
+    steps:
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars[format('AZURE_CLIENT_ID_{0}', matrix.client)] }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - run: az account show --query '{subscription:name, user:user.name}' -o table
+
+  env-dev:
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID_CD_DEPLOY }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          allow-no-subscriptions: true # id-cd-deploy has no Azure role until the cluster layer
+      - run: az account show --query '{tenant:tenantId, user:user.name}' -o table
+
+  env-prod:
+    runs-on: ubuntu-latest
+    environment: prod # pauses for the required reviewer
+    strategy:
+      fail-fast: false
+      matrix:
+        client: [TF_APPLY, CD_DEPLOY, PLATFORM]
+    steps:
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars[format('AZURE_CLIENT_ID_{0}', matrix.client)] }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          allow-no-subscriptions: true
+      - run: az account show --query '{tenant:tenantId, user:user.name}' -o table
