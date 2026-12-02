@@ -170,6 +170,7 @@ flowchart LR
 | `id-ci-push` | identities | AcrPush | ACR | shared |
 | `id-cd-deploy` | identities | AKS RBAC Writer | `ledger-dev`, `ledger-prod` namespaces | cluster |
 | `id-platform` | identities | AKS RBAC Cluster Admin | Cluster | cluster |
+| `id-cd-deploy`, `id-platform`, `id-tf-plan` | identities | AKS Cluster User Role (`get-credentials` only) | Cluster | cluster |
 | `id-ledger-api` | shared | Key Vault Secrets User | Key Vault | shared (federated cred in cluster) |
 | `id-kyverno` | shared | AcrPull | ACR | shared (federated cred in cluster) |
 | Cluster | AKS | Network Contributor | `snet-nodes` | cluster |

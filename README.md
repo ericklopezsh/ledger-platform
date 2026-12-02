@@ -26,6 +26,7 @@ flowchart LR
 | [Security](docs/security.md) | Controls per stage, Kyverno policies, where the secrets are |
 | [Runbook](docs/runbook.md) | Diagnosing what this platform can break |
 | [Roadmap](docs/roadmap.md) | Scope, build order, definition of done |
+| [Bring-up](docs/bring-up.md) | First deployment from an empty subscription, step by step |
 | [Diagram](docs/platform-architecture.excalidraw) | One-page view (open at excalidraw.com) |
 
 ## Status
@@ -37,15 +38,17 @@ flowchart LR
 | ACR, admin user disabled | [`infra/shared/`](infra/shared/) | ✅ |
 | AKS v1: CNI Overlay, Entra + Azure RBAC, no local accounts, kubelet `AcrPull` | [`infra/cluster/`](infra/cluster/) | ✅ |
 | Docs, diagrams, ADRs | [`docs/`](docs/) | ✅ |
-| GitHub OIDC identities, one per job | [`infra/identities/`](infra/identities/) | ⬜ |
-| CI: test · build · Trivy · SBOM · cosign · push | [`.github/workflows/`](.github/workflows/) | ⬜ |
-| AKS v2: Cilium, Workload Identity, CSI, app routing | [`infra/cluster/`](infra/cluster/) | ⬜ |
-| Manifests: probes, limits, NetworkPolicy, Ingress | [`deploy/k8s/`](deploy/k8s/) | ⬜ |
-| Helm chart + CD: digest dev → approval → prod | [`deploy/helm/ledger/`](deploy/helm/ledger/) | ⬜ |
-| Key Vault + Workload Identity | [`infra/shared/`](infra/shared/) | ⬜ |
-| Kyverno policies | [`platform/kyverno/`](platform/kyverno/) | ⬜ |
-| OpenTelemetry → Grafana LGTM | [`platform/otel/`](platform/otel/) | ⬜ |
-| Infra pipeline: plan on PR, apply on merge, drift, session up/down | [`.github/workflows/`](.github/workflows/) | ⬜ |
+| GitHub OIDC identities, one per job | [`infra/identities/`](infra/identities/) | 🟨 |
+| CI: test · build · Trivy · SBOM · cosign · push | [`.github/workflows/`](.github/workflows/) | 🟨 |
+| AKS v2: Cilium, Workload Identity, CSI, app routing | [`infra/cluster/`](infra/cluster/) | 🟨 |
+| Manifests: probes, limits, NetworkPolicy, Ingress | [`deploy/k8s/`](deploy/k8s/) | 🟨 |
+| Helm chart + CD: digest dev → approval → prod | [`deploy/helm/ledger/`](deploy/helm/ledger/) | 🟨 |
+| Key Vault + Workload Identity | [`infra/shared/`](infra/shared/) | 🟨 |
+| Kyverno policies | [`platform/kyverno/`](platform/kyverno/) | 🟨 |
+| OpenTelemetry → Grafana LGTM | [`platform/otel/`](platform/otel/) | 🟨 |
+| Infra pipeline: plan on PR, apply on merge, drift, session up/down | [`.github/workflows/`](.github/workflows/) | 🟨 |
+
+🟨 = code written and validated locally (`terraform validate`, `pytest`, `helm lint`), not applied yet. Bring-up order: [docs/bring-up.md](docs/bring-up.md).
 
 ## Repository layout
 
@@ -55,16 +58,19 @@ infra/
   bootstrap/          layer 0: state backend (script)
   identities/         layer 0: GitHub OIDC identities
   shared/             layer 2: ACR, Key Vault, workload identities
-  cluster/            layer 3: VNet + AKS + cluster-scoped roles
+  cluster/            layer 3: VNet + AKS + cluster-scoped roles + federated creds
   modules/vnet/       reusable module
 deploy/
   k8s/                plain manifests
   helm/ledger/        chart
 platform/
+  ledger/             app namespaces + Key Vault SecretProviderClass
   kyverno/            admission policies
   otel/               collector + Grafana LGTM
-.github/workflows/    infra.yml · ci.yml · cd.yml · platform.yml
+  versions.env        pinned chart / image versions
+.github/workflows/    infra.yml · ci.yml · cd.yml · platform.yml (+ reusable deploy, terraform-plan/apply, oidc-smoke)
 docs/                 architecture, pipelines, security, runbook, roadmap, ADRs, diagram
+scripts/diag.sh       read-only diagnostics bundle for troubleshooting
 ```
 
 ## Design decisions

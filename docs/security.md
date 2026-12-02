@@ -29,13 +29,13 @@ flowchart LR
 
 | Policy | Rule | Mode |
 |---|---|---|
-| `verify-images` | Images from our ACR must carry a cosign signature from issuer `https://token.actions.githubusercontent.com`, subject `https://github.com/<owner>/ledger-platform/.github/workflows/ci.yml@refs/heads/main` | Audit → Enforce |
-| `restrict-registries` | Only `<acr>.azurecr.io/*` (plus system images in `kube-system`) | Audit → Enforce |
-| `disallow-latest-tag` | No `:latest`, no tag-only references in `ledger-*` | Enforce |
-| `require-non-root` | `runAsNonRoot: true`, no privilege escalation | Enforce |
-| `require-requests-limits` | CPU/memory requests and memory limit on every container | Enforce |
+| `verify-images` | Images from our ACR must carry a cosign signature from issuer `https://token.actions.githubusercontent.com`, subject `https://github.com/<owner>/ledger-platform/.github/workflows/ci.yml@refs/heads/main` | Audit → Deny |
+| `restrict-registries` | Only `<acr>.azurecr.io/*` | Audit → Deny |
+| `disallow-latest-tag` | Digest references only (`@sha256:`), so no `:latest` | Deny |
+| `require-non-root` | `runAsNonRoot: true`, no privilege escalation | Deny |
+| `require-requests-limits` | CPU/memory requests and memory limit on every container | Deny |
 
-Policies apply to `ledger-*` namespaces; system namespaces are excluded so an add-on upgrade can't lock the cluster.
+Written as Kyverno `ValidatingPolicy` / `ImageValidatingPolicy` (CEL, `policies.kyverno.io/v1`). They select namespaces labelled `ledger.platform/managed=true`, so system namespaces never match and an add-on upgrade can't lock the cluster.
 
 ## Where are the secrets?
 

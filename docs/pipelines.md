@@ -27,7 +27,7 @@ flowchart LR
 | Job | Identity | Notes |
 |---|---|---|
 | checks + plan on PR | `id-tf-plan` | `-lock=false`: a reader can't take the blob lease. Forks get this identity only |
-| plan + apply on merge | `id-tf-apply` | Apply uses the plan artifact from the same run, never a fresh plan |
+| plan + apply on merge | `id-tf-plan` → `id-tf-apply` | Plan read-only, upload it, apply **that file** after approval. `cluster` is applied on merge only if a session is running: changing its code never creates a cluster |
 | drift | `id-tf-plan` | Only `shared`: the cluster layer is destroyed between sessions, its drift is expected |
 | session up/down | `id-tf-apply` | Replaces `terraform apply/destroy` from a laptop at the start/end of a session. `up` also triggers `platform.yml` |
 
@@ -112,6 +112,9 @@ A job that declares `environment:` sends the environment subject, not the branch
 | `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | `az account show` |
 | `AZURE_CLIENT_ID_TF_PLAN`, `…_TF_APPLY`, `…_CI_PUSH`, `…_CD_DEPLOY`, `…_PLATFORM` | `terraform output` in `infra/identities` |
 | `TFSTATE_STORAGE_ACCOUNT` | `infra/backend.hcl` |
-| `ACR_NAME`, `AKS_NAME`, `AKS_RESOURCE_GROUP` | `terraform output` in `shared` / `cluster` |
+| `ADMIN_GROUP_OBJECT_ID` | `az ad group show -g ledger-aks-admins --query id -o tsv` |
+| `ACR_NAME`, `KEY_VAULT_NAME`, `LEDGER_API_CLIENT_ID`, `KYVERNO_CLIENT_ID` | `terraform output github_variables` in `shared` |
+| `AKS_NAME`, `AKS_RESOURCE_GROUP` | `aks-ledger`, `rg-ledger-aks` (fixed names) |
+| `KYVERNO_ACTION` (optional) | `Audit` (default) or `Deny` |
 
-**Branch protection on `main`:** PR required, status checks `infra / plan`, `ci / test-build-scan` must pass, no force push.
+**Branch protection on `main`:** PR required, status checks `checks` (infra), `test`, `test-build-scan (api)`, `test-build-scan (web)` (ci) must pass, no force push.

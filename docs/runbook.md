@@ -14,6 +14,8 @@ flowchart TD
   net --> az["Azure side: role assignments, identities, quota"]
 ```
 
+Collect everything at once with `scripts/diag.sh [github|azure|terraform|cluster|app]` (read-only, no secret values).
+
 Read the event before changing anything: the same status (`ImagePullBackOff`) has several causes.
 
 ## Cases
