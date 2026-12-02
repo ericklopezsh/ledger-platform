@@ -1,0 +1,132 @@
+# Build, scan, sign, push. Design: docs/pipelines.md#ciyml
+# PRs build and scan but never push. Pushes to main push :<sha>, sign the DIGEST
+# with cosign keyless (this workflow's identity on main = what Kyverno verifies),
+# attach the SBOM as an attestation and hand the digests to cd.yml as an artifact.
+name: ci
+
+on:
+  pull_request:
+    paths: ["apps/**", ".github/workflows/ci.yml"]
+  push:
+    branches: [main]
+    paths: ["apps/**", ".github/workflows/ci.yml"]
+  workflow_dispatch: # rebuild main by hand (same signing identity)
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - run: uv sync --locked
+      - run: uv run ruff check . && uv run ruff format --check .
+      - run: uv run pytest -q
+
+  test-build-scan:
+    name: test-build-scan (${{ matrix.app }})
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [api, web]
+    permissions:
+      contents: read
+      id-token: write # OIDC: azure/login and cosign keyless (Fulcio)
+    env:
+      PUBLISH: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+      LOCAL_IMAGE: ledger-${{ matrix.app }}:${{ github.sha }}
+      REMOTE_IMAGE: ${{ vars.ACR_NAME }}.azurecr.io/ledger-${{ matrix.app }}:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build
+        run: docker build -t "$LOCAL_IMAGE" apps/${{ matrix.app }}
+
+      - name: Scan image (fail on fixable CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.LOCAL_IMAGE }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: SBOM (SPDX)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.LOCAL_IMAGE }}
+          format: spdx-json
+          output-file: sbom-${{ matrix.app }}.spdx.json
+          artifact-name: sbom-${{ matrix.app }}.spdx.json
+
+      # ---------- main only from here: nothing is pushed from a PR ----------
+
+      - name: Azure login (id-ci-push, AcrPush only)
+        if: env.PUBLISH == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID_CI_PUSH }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Push
+        if: env.PUBLISH == 'true'
+        id: push
+        run: |
+          az acr login -n "${{ vars.ACR_NAME }}"
+          docker tag "$LOCAL_IMAGE" "$REMOTE_IMAGE"
+          docker push "$REMOTE_IMAGE"
+          # repo@sha256:... as stored by the registry. From here on, never the tag.
+          ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$REMOTE_IMAGE")
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "digest=${ref#*@}" >> "$GITHUB_OUTPUT"
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: env.PUBLISH == 'true'
+
+      - name: Sign digest + attest SBOM (keyless)
+        if: env.PUBLISH == 'true'
+        env:
+          REF: ${{ steps.push.outputs.ref }}
+        run: |
+          # Certificate from Fulcio for this workflow's OIDC identity:
+          #   https://github.com/<owner>/<repo>/.github/workflows/ci.yml@refs/heads/main
+          # recorded in the Rekor transparency log. No key to store.
+          cosign sign --yes "$REF"
+          cosign attest --yes --type spdxjson --predicate "sbom-${{ matrix.app }}.spdx.json" "$REF"
+
+      - name: Verify (same check Kyverno does)
+        if: env.PUBLISH == 'true'
+        run: |
+          cosign verify "${{ steps.push.outputs.ref }}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/${{ github.repository }}/.github/workflows/ci.yml@refs/heads/main" \
+            > /dev/null && echo "signature OK"
+
+      - name: Hand the digest to cd.yml
+        if: env.PUBLISH == 'true'
+        run: |
+          echo "${{ steps.push.outputs.digest }}" > digest-${{ matrix.app }}
+          {
+            echo "### ledger-${{ matrix.app }}"
+            echo '```'
+            echo "${{ steps.push.outputs.ref }}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - if: env.PUBLISH == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.app }}
+          path: digest-${{ matrix.app }}
+          retention-days: 30
