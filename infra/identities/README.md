@@ -27,7 +27,7 @@ Roles on resources that belong to upper layers (AcrPush on the ACR, namespace ro
 
 ## Inputs / outputs
 
-| Inputs | `github_owner`, `github_repo` (`ledger-platform`), `tfstate_storage_account` |
+| Inputs | `github_owner`, `github_owner_id`, `github_repo` (`ledger-platform`), `github_repo_id`, `tfstate_storage_account` |
 |---|---|
 | Outputs | `client_ids` (map, → GitHub variables `AZURE_CLIENT_ID_*`), `principal_ids` (map, → read by `shared` and `cluster`) |
 
@@ -38,6 +38,7 @@ Change a subject to `refs/heads/dev` → the job fails with `AADSTS700213: No ma
 
 ```bash
 export TF_VAR_github_owner=<owner>
+read TF_VAR_github_owner_id TF_VAR_github_repo_id < <(gh api repos/$TF_VAR_github_owner/ledger-platform --jq '"\(.owner.id) \(.id)"') && export TF_VAR_github_owner_id TF_VAR_github_repo_id
 export TF_VAR_tfstate_storage_account=$(awk -F'"' '/storage_account_name/{print $2}' infra/backend.hcl)
 terraform -chdir=infra/identities init -backend-config=../backend.hcl
 terraform -chdir=infra/identities apply

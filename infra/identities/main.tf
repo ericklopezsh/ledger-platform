@@ -10,7 +10,7 @@ locals {
   # GitHub sends this in the token's `sub` claim. It must match the federated
   # credential EXACTLY, or Entra answers AADSTS700213. A job that declares
   # `environment:` sends the environment subject, not the branch one.
-  repo = "repo:${var.github_owner}/${var.github_repo}"
+  repo = "repo:${var.github_owner}@${var.github_owner_id}/${var.github_repo}@${var.github_repo_id}"
 
   # One identity per pipeline job, and the subjects each one trusts.
   identities = {

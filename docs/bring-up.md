@@ -21,6 +21,7 @@ Cost: the cluster costs ~0.30 USD/h; everything else costs cents per day. Steps 
 ```bash
 export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
 export TF_VAR_github_owner=<owner>
+read TF_VAR_github_owner_id TF_VAR_github_repo_id < <(gh api repos/$TF_VAR_github_owner/ledger-platform --jq '"\(.owner.id) \(.id)"') && export TF_VAR_github_owner_id TF_VAR_github_repo_id
 export TF_VAR_admin_group_object_id=$(az ad group show -g ledger-aks-admins --query id -o tsv)
 ```
 

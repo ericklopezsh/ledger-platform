@@ -89,7 +89,7 @@ Identity `id-platform` (AKS RBAC Cluster Admin): add-ons install CRDs and webhoo
 
 ## OIDC subjects
 
-The federated credential's **subject** must match the claim GitHub sends exactly, or Entra answers `AADSTS700213`.
+The federated credential's **subject** must match the claim GitHub sends exactly, or Entra answers `AADSTS700213`. GitHub includes immutable numeric IDs, `repo:<owner>@<owner_id>/<repo>@<repo_id>:…`, so a renamed or re-created repository inherits no trust. The table abbreviates that prefix as `repo:<owner>/ledger-platform`; the IDs come from `gh api repos/<owner>/ledger-platform --jq '.owner.id, .id'`.
 
 | Identity | Subject |
 |---|---|
