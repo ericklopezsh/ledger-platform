@@ -1,4 +1,6 @@
-# Step 1 "done when": every GitHub OIDC identity can log in to Azure with no secret.
+# Every GitHub OIDC identity can authenticate to Entra ID with no secret.
+# Tenant-level login only: some identities get their Azure roles in later layers
+# (AcrPush in shared, namespace roles in cluster), so they have no subscription yet.
 # Manual only. Each job asks for the subject its identity trusts:
 #   no environment  -> repo:<owner>/<repo>:ref:refs/heads/main
 #   environment: X  -> repo:<owner>/<repo>:environment:X
@@ -24,8 +26,8 @@ jobs:
         with:
           client-id: ${{ vars[format('AZURE_CLIENT_ID_{0}', matrix.client)] }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - run: az account show --query '{subscription:name, user:user.name}' -o table
+          allow-no-subscriptions: true
+      - run: az account show --query '{tenant:tenantId, user:user.name}' -o table
 
   env-dev:
     runs-on: ubuntu-latest
@@ -35,8 +37,7 @@ jobs:
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID_CD_DEPLOY }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-          allow-no-subscriptions: true # id-cd-deploy has no Azure role until the cluster layer
+          allow-no-subscriptions: true
       - run: az account show --query '{tenant:tenantId, user:user.name}' -o table
 
   env-prod:
@@ -51,6 +52,5 @@ jobs:
         with:
           client-id: ${{ vars[format('AZURE_CLIENT_ID_{0}', matrix.client)] }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
           allow-no-subscriptions: true
       - run: az account show --query '{tenant:tenantId, user:user.name}' -o table
