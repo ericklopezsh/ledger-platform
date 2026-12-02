@@ -10,9 +10,21 @@ RUN uv sync --locked --no-dev --no-install-project
 COPY . .
 RUN uv sync --locked --no-dev
 
+# OpenTelemetry is configured only by env. Off by default (local runs, CI tests);
+# the cluster sets OTEL_SDK_DISABLED=false and OTEL_EXPORTER_OTLP_ENDPOINT.
 ENV PATH="/api/.venv/bin:$PATH" \
-  CORS_ORIGINS=http://localhost:8080
+  CORS_ORIGINS=http://localhost:8080 \
+  OTEL_SDK_DISABLED=true \
+  OTEL_SERVICE_NAME=ledger-api \
+  OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
+  OTEL_TRACES_EXPORTER=otlp \
+  OTEL_METRICS_EXPORTER=otlp \
+  OTEL_LOGS_EXPORTER=otlp \
+  OTEL_PYTHON_LOG_CORRELATION=true \
+  PYTHONUNBUFFERED=1
 
 EXPOSE 8000
 USER 10001:10001
-CMD ["uvicorn", "ledger_api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# opentelemetry-instrument wraps uvicorn and loads the installed instrumentations
+# (FastAPI, logging). With OTEL_SDK_DISABLED=true it is a no-op.
+CMD ["opentelemetry-instrument", "uvicorn", "ledger_api.main:app", "--host", "0.0.0.0", "--port", "8000"]

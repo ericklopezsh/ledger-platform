@@ -30,8 +30,10 @@
   </table>
 
   <script>
+    // Behind the ingress the api is same-origin under /api. Locally it is :8000.
     // Override with ?api=http://host:port
-    const API = new URLSearchParams(location.search).get("api") || "http://localhost:8000";
+    const local = ["localhost", "127.0.0.1"].includes(location.hostname);
+    const API = new URLSearchParams(location.search).get("api") || (local ? "http://localhost:8000" : "/api");
     document.getElementById("api").textContent = API;
     const status = document.getElementById("status");
 
