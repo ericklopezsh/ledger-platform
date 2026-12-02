@@ -50,3 +50,4 @@ build/
 
 # --- Terraform backend: names tied to a subscription ---
 infra/backend.hcl
+diag-*.txt
