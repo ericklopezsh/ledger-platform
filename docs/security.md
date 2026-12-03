@@ -49,6 +49,17 @@ Written as Kyverno `ValidatingPolicy` / `ImageValidatingPolicy` (CEL, `policies.
 
 Nothing in git: `.gitignore` blocks `.env`, keys, kubeconfigs, `*.tfstate`, `*.tfvars`, `backend.hcl`.
 
+## Accepted risks
+
+`trivy config` fails the infra pipeline on CRITICAL findings. Two are accepted on purpose and marked with `#trivy:ignore` next to the resource:
+
+| Finding | Why it is accepted here | Production fix |
+|---|---|---|
+| AZU-0041: AKS API server reachable from any IP | GitHub-hosted runners have no fixed IPs; access still needs an Entra token and Azure RBAC (local accounts disabled) | Private cluster + self-hosted runners in the VNet |
+| AZU-0013: Key Vault network ACL allows by default | The CSI driver reads from the cluster's outbound IP, which changes every session; access still needs RBAC (`id-ledger-api` only) | Private endpoint, public access disabled |
+
+The tflint rule `azurerm_resources_missing_prevent_destroy` is disabled in `infra/.tflint.hcl`: the vault relies on purge protection and soft delete, and the shared layer is torn down on purpose at the end of the project.
+
 ## Least privilege, checked
 
 | Question | Answer |

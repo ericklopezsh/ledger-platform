@@ -54,6 +54,9 @@ resource "azurerm_role_assignment" "ci_push" {
 # Purge protection: a deleted vault (and its secrets) can't be wiped before retention ends.
 # The secret VALUE is never here: `az keyvault secret set` by hand, or it lands in state.
 
+# Accepted risk (docs/security.md): public endpoint. The CSI driver reads from the cluster's
+# outbound IP, which changes every session; the fix is a private endpoint.
+#trivy:ignore:AZU-0013
 resource "azurerm_key_vault" "this" {
   name                       = "kv-ledger-${random_string.suffix.result}"
   location                   = var.location

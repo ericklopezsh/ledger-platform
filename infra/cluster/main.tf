@@ -55,6 +55,9 @@ module "vnet" {
   tags = var.tags
 }
 
+# Accepted risk (docs/security.md): public API server. GitHub-hosted runners have no fixed
+# IPs, so authorized IP ranges or a private cluster would need self-hosted runners.
+#trivy:ignore:AZU-0041
 resource "azurerm_kubernetes_cluster" "this" {
   name                = "aks-ledger"
   location            = var.location
