@@ -240,6 +240,6 @@ sequenceDiagram
 | Cluster (1 × F4als_v7 + disk + LB + 2 IPs) | ~0.30 |
 | ACR Basic (24/7) | 0.007 |
 | Key Vault | cents per month |
-| GitHub Actions (private repo) | 2 000 free min/month |
+| GitHub Actions (public repo) | free standard runners |
 
 The cluster is destroyed at the end of every session. The expensive part is forgetting, not using.
