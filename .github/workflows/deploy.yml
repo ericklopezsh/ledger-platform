@@ -1,0 +1,90 @@
+# One environment: helm upgrade by digest, then smoke test through the ingress.
+# Called by cd.yml for dev and prod. The job declares `environment:`, so its OIDC
+# subject is repo:<owner>/<repo>:environment:<env> (trusted by id-cd-deploy).
+name: deploy
+
+on:
+  workflow_call:
+    inputs:
+      environment: { type: string, required: true } # dev | prod
+      api_digest: { type: string, required: true }
+      web_digest: { type: string, required: true }
+      version: { type: string, required: true }
+      ref: { type: string, required: true } # commit whose chart is deployed
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    name: deploy (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ steps.smoke.outputs.url }}
+    concurrency: deploy-${{ inputs.environment }}
+    env:
+      NAMESPACE: ledger-${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Azure login (id-cd-deploy)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID_CD_DEPLOY }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - uses: azure/use-kubelogin@0ce7c36141aa27d4934872cf00b0120804c98a29 # v1.3
+
+      - name: Kubeconfig (Entra, no client certificate)
+        run: |
+          az aks get-credentials -g "${{ vars.AKS_RESOURCE_GROUP }}" -n "${{ vars.AKS_NAME }}" --overwrite-existing
+          kubelogin convert-kubeconfig -l azurecli
+
+      # platform.yml writes the ingress public IP into each app namespace.
+      # nip.io turns <name>.<ip>.nip.io into <ip>: one host per environment, no DNS zone.
+      - name: Ingress host
+        id: host
+        run: |
+          ip=$(kubectl -n "$NAMESPACE" get configmap ingress-info -o jsonpath='{.data.ip}')
+          echo "host=${NAMESPACE}.${ip}.nip.io" >> "$GITHUB_OUTPUT"
+
+      - name: Helm upgrade (by digest, atomic)
+        run: |
+          helm upgrade --install ledger deploy/helm/ledger \
+            --namespace "$NAMESPACE" \
+            -f deploy/helm/ledger/values-${{ inputs.environment }}.yaml \
+            --set image.registry="${{ vars.ACR_NAME }}.azurecr.io" \
+            --set api.image.digest="${{ inputs.api_digest }}" \
+            --set web.image.digest="${{ inputs.web_digest }}" \
+            --set appVersion="${{ inputs.version }}" \
+            --set workloadIdentity.clientId="${{ vars.LEDGER_API_CLIENT_ID }}" \
+            --set ingress.host="${{ steps.host.outputs.host }}" \
+            --atomic --wait --timeout 5m
+          helm history ledger -n "$NAMESPACE" --max 5
+
+      - name: Smoke test
+        id: smoke
+        run: |
+          url="http://${{ steps.host.outputs.host }}"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          for i in $(seq 1 20); do
+            body=$(curl -fsS --max-time 5 "$url/api/health" || true)
+            echo "try $i: $body"
+            if echo "$body" | grep -q '"version":"${{ inputs.version }}"'; then
+              echo "### ${{ inputs.environment }}: $url" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 6
+          done
+          echo "::error::$url/api/health never answered with version ${{ inputs.version }}"
+          exit 1
+
+      - name: Roll back on a failed smoke test
+        if: failure() && steps.smoke.outcome == 'failure'
+        run: helm rollback ledger 0 -n "$NAMESPACE" --wait # 0 = previous revision

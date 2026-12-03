@@ -1,0 +1,281 @@
+# Terraform for the shared and cluster layers. Design: docs/pipelines.md#inframl
+#   PR            checks + plan of both layers as a PR comment (id-tf-plan, read-only)
+#   merge         plan (id-tf-plan) -> approval -> apply THAT plan (id-tf-apply)
+#                 shared always; cluster only if a session is running (never create
+#                 a cluster just because its code changed)
+#   schedule      drift check on shared, opens an issue
+#   dispatch      session up (create cluster + platform) / down (destroy cluster)
+name: infra
+
+on:
+  pull_request:
+    paths: ["infra/**", ".github/workflows/infra.yml"]
+  push:
+    branches: [main]
+    paths: ["infra/**", ".github/workflows/infra.yml"]
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      session:
+        description: "up: create the cluster and install the platform · down: destroy the cluster"
+        type: choice
+        options: [up, down]
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  TF_VERSION: "1.17.1"
+  ARM_USE_OIDC: "true" # provider and backend log in with the GitHub OIDC token
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  TF_VAR_tfstate_storage_account: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+  TF_VAR_admin_group_object_id: ${{ vars.ADMIN_GROUP_OBJECT_ID }}
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+jobs:
+  checks:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+      - run: terraform fmt -check -recursive infra
+      - name: validate
+        run: |
+          for d in identities shared cluster; do
+            terraform -chdir=infra/$d init -backend=false
+            terraform -chdir=infra/$d validate
+          done
+      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+      - name: tflint
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # plugin download without rate limits
+        run: |
+          tflint --init --config "$PWD/infra/.tflint.hcl"
+          tflint --recursive --chdir infra --config "$PWD/infra/.tflint.hcl"
+      - name: trivy config (fail on CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: infra
+          severity: CRITICAL
+          exit-code: "1"
+
+  plan-pr:
+    if: github.event_name == 'pull_request'
+    needs: checks
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 1 # one comment at a time
+      matrix:
+        layer: [shared, cluster]
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write # the plan comment
+    env:
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID_TF_PLAN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - name: init
+        run: >-
+          terraform -chdir=infra/${{ matrix.layer }} init
+          -backend-config=resource_group_name=rg-ledger-tfstate
+          -backend-config=storage_account_name=$TF_VAR_tfstate_storage_account
+          -backend-config=container_name=tfstate
+          -backend-config=use_azuread_auth=true
+      - name: plan
+        id: plan
+        # -lock=false: taking the blob lease is a write, and id-tf-plan is read-only.
+        run: |
+          set +e
+          terraform -chdir=infra/${{ matrix.layer }} plan -lock=false -no-color -detailed-exitcode > plan.txt 2>&1
+          code=$?
+          cat plan.txt
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          [ $code -ne 1 ]
+      - name: comment
+        if: always() && steps.plan.outputs.code != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          LAYER: ${{ matrix.layer }}
+          CODE: ${{ steps.plan.outputs.code }}
+        with:
+          script: |
+            const fs = require('fs');
+            let plan = fs.readFileSync('plan.txt', 'utf8');
+            if (plan.length > 60000) plan = '…(truncated)\n' + plan.slice(-60000);
+            const status = { '0': 'no changes', '1': 'ERROR', '2': 'changes' }[process.env.CODE];
+            const marker = `<!-- plan:${process.env.LAYER} -->`;
+            const body = `${marker}\n### terraform plan · \`${process.env.LAYER}\` · ${status}\n<details><summary>show plan</summary>\n\n\`\`\`\n${plan}\n\`\`\`\n</details>`;
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
+            const old = comments.find(c => c.body.startsWith(marker));
+            if (old) await github.rest.issues.updateComment({ owner, repo, comment_id: old.id, body });
+            else await github.rest.issues.createComment({ owner, repo, issue_number, body });
+
+  # ---------------- merge to main: shared ----------------
+
+  plan-shared:
+    if: github.event_name == 'push'
+    needs: checks
+    uses: ./.github/workflows/terraform-plan.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      layer: shared
+
+  apply-shared:
+    if: github.event_name == 'push' && needs.plan-shared.outputs.changes == 'true'
+    needs: plan-shared
+    uses: ./.github/workflows/terraform-apply.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      layer: shared
+      artifact: ${{ needs.plan-shared.outputs.artifact }}
+
+  # ---------------- merge to main: cluster, only during a session ----------------
+
+  session-running:
+    if: github.event_name == 'push'
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      running: ${{ steps.check.outputs.running }}
+    steps:
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID_TF_PLAN }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - id: check
+        run: |
+          if az aks show -g rg-ledger-aks -n aks-ledger --query id -o none 2>/dev/null; then
+            echo "running=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "running=false" >> "$GITHUB_OUTPUT"
+            echo "No cluster running: cluster changes apply at the next session up." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  plan-cluster:
+    # always(): run even when apply-shared was skipped (no shared changes), but
+    # never after a failure.
+    if: >-
+      always() && github.event_name == 'push'
+      && needs.session-running.outputs.running == 'true'
+      && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    needs: [session-running, apply-shared]
+    uses: ./.github/workflows/terraform-plan.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      layer: cluster
+
+  apply-cluster:
+    if: always() && needs.plan-cluster.result == 'success' && needs.plan-cluster.outputs.changes == 'true'
+    needs: plan-cluster
+    uses: ./.github/workflows/terraform-apply.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      layer: cluster
+      artifact: ${{ needs.plan-cluster.outputs.artifact }}
+
+  # ---------------- daily drift on shared ----------------
+
+  drift:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    env:
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID_TF_PLAN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - run: >-
+          terraform -chdir=infra/shared init
+          -backend-config=resource_group_name=rg-ledger-tfstate
+          -backend-config=storage_account_name=$TF_VAR_tfstate_storage_account
+          -backend-config=container_name=tfstate
+          -backend-config=use_azuread_auth=true
+      - id: plan
+        run: |
+          set +e
+          terraform -chdir=infra/shared plan -lock=false -no-color -detailed-exitcode > plan.txt 2>&1
+          code=$?
+          cat plan.txt
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          [ $code -ne 1 ]
+      - if: steps.plan.outputs.code == '2'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const plan = require('fs').readFileSync('plan.txt', 'utf8').slice(-60000);
+            const { owner, repo } = context.repo;
+            const open = await github.rest.issues.listForRepo({ owner, repo, state: 'open', labels: 'drift' });
+            const body = `Scheduled plan of \`infra/shared\` found changes made outside Terraform.\n\nRun: ${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}\n\n<details><summary>plan</summary>\n\n\`\`\`\n${plan}\n\`\`\`\n</details>`;
+            if (open.data.length) await github.rest.issues.createComment({ owner, repo, issue_number: open.data[0].number, body });
+            else await github.rest.issues.create({ owner, repo, title: 'Drift in infra/shared', labels: ['drift'], body });
+
+  # ---------------- session up / down ----------------
+
+  session:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: prod
+    concurrency: tfstate-cluster
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID_TF_APPLY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - run: >-
+          terraform -chdir=infra/cluster init
+          -backend-config=resource_group_name=rg-ledger-tfstate
+          -backend-config=storage_account_name=$TF_VAR_tfstate_storage_account
+          -backend-config=container_name=tfstate
+          -backend-config=use_azuread_auth=true
+      - if: inputs.session == 'up'
+        run: terraform -chdir=infra/cluster apply -auto-approve
+      - if: inputs.session == 'down'
+        run: terraform -chdir=infra/cluster destroy -auto-approve
+
+  platform:
+    if: github.event_name == 'workflow_dispatch' && inputs.session == 'up'
+    needs: session
+    uses: ./.github/workflows/platform.yml
+    permissions:
+      contents: read
+      id-token: write

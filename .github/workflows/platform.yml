@@ -1,0 +1,133 @@
+# Cluster add-ons with Helm: they follow the cluster's lifecycle, not Azure's.
+# Design: docs/pipelines.md#platformyml. Runs after every new cluster (infra.yml
+# session up calls it) and on merges to platform/**.
+name: platform
+
+on:
+  push:
+    branches: [main]
+    paths: ["platform/**", ".github/workflows/platform.yml"]
+  workflow_dispatch:
+    inputs:
+      kyverno_action:
+        description: "verify-images / restrict-registries mode"
+        type: choice
+        options: [Audit, Deny]
+        default: Audit
+  workflow_call:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency: platform
+
+jobs:
+  cluster:
+    # Read-only check with id-tf-plan (subject ref:refs/heads/main, no environment):
+    # without a cluster there is nothing to do, and no approval is requested.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      running: ${{ steps.check.outputs.running }}
+    steps:
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID_TF_PLAN }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - id: check
+        run: |
+          if az aks show -g "${{ vars.AKS_RESOURCE_GROUP }}" -n "${{ vars.AKS_NAME }}" --query id -o none 2>/dev/null; then
+            echo "running=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "running=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No cluster running: skipped. Run infra (session = up) first."
+          fi
+
+  install:
+    needs: cluster
+    if: needs.cluster.outputs.running == 'true'
+    runs-on: ubuntu-latest
+    environment: prod # id-platform trusts environment:prod only
+    env:
+      ACR_LOGIN_SERVER: ${{ vars.ACR_NAME }}.azurecr.io
+      # Audit until `kubectl get policyreport -A` is clean, then Deny (input or repo variable).
+      KYVERNO_ACTION: ${{ inputs.kyverno_action || vars.KYVERNO_ACTION || 'Audit' }}
+      KEY_VAULT_NAME: ${{ vars.KEY_VAULT_NAME }}
+      TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      LEDGER_API_CLIENT_ID: ${{ vars.LEDGER_API_CLIENT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Azure login (id-platform)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID_PLATFORM }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - uses: azure/use-kubelogin@0ce7c36141aa27d4934872cf00b0120804c98a29 # v1.3
+
+      - name: Kubeconfig
+        run: |
+          az aks get-credentials -g "${{ vars.AKS_RESOURCE_GROUP }}" -n "${{ vars.AKS_NAME }}" --overwrite-existing
+          kubelogin convert-kubeconfig -l azurecli
+          cat platform/versions.env >> "$GITHUB_ENV"
+
+      - name: App namespaces + Key Vault binding
+        run: |
+          kubectl apply -f platform/ledger/namespaces.yaml
+          envsubst '${KEY_VAULT_NAME} ${TENANT_ID} ${LEDGER_API_CLIENT_ID}' \
+            < platform/ledger/secretproviderclass.yaml | kubectl apply -f -
+
+      - name: Kyverno
+        run: |
+          helm repo add kyverno https://kyverno.github.io/kyverno/
+          helm upgrade --install kyverno kyverno/kyverno \
+            --namespace kyverno --create-namespace \
+            --version "$KYVERNO_CHART_VERSION" \
+            -f platform/kyverno/values.yaml \
+            --set-string 'admissionController.rbac.serviceAccount.annotations.azure\.workload\.identity/client-id=${{ vars.KYVERNO_CLIENT_ID }}' \
+            --wait --timeout 10m
+
+      - name: Kyverno policies (${{ env.KYVERNO_ACTION }})
+        run: |
+          for f in platform/kyverno/policies/*.yaml; do
+            envsubst '${ACR_LOGIN_SERVER} ${GITHUB_REPOSITORY} ${KYVERNO_ACTION}' < "$f" | kubectl apply -f -
+          done
+          kubectl get validatingpolicies,imagevalidatingpolicies
+
+      - name: OpenTelemetry Collector + Grafana LGTM
+        run: |
+          kubectl create namespace observability --dry-run=client -o yaml | kubectl apply -f -
+          envsubst '${LGTM_VERSION}' < platform/otel/lgtm.yaml | kubectl apply -f -
+          helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
+          helm upgrade --install otel-collector open-telemetry/opentelemetry-collector \
+            --namespace observability \
+            --version "$OTEL_COLLECTOR_CHART_VERSION" \
+            -f platform/otel/collector-values.yaml \
+            --wait --timeout 5m
+          kubectl -n observability rollout status deploy/lgtm --timeout 5m
+
+      # cd.yml can only read its own namespaces, so publish the ingress IP there.
+      - name: Ingress IP for cd.yml
+        run: |
+          for i in $(seq 1 30); do
+            ip=$(kubectl -n app-routing-system get service nginx -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true)
+            [ -n "$ip" ] && break
+            sleep 10
+          done
+          [ -n "$ip" ] || { echo "::error::app routing has no public IP yet"; exit 1; }
+          for ns in ledger-dev ledger-prod; do
+            kubectl -n "$ns" create configmap ingress-info --from-literal=ip="$ip" --dry-run=client -o yaml | kubectl apply -f -
+          done
+          {
+            echo "### Ingress"
+            echo "- dev:  http://ledger-dev.$ip.nip.io"
+            echo "- prod: http://ledger-prod.$ip.nip.io"
+            echo "- Grafana: \`kubectl -n observability port-forward svc/lgtm 3000\`"
+          } >> "$GITHUB_STEP_SUMMARY"
