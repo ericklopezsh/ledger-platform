@@ -22,6 +22,7 @@ variable "tags" {
     project    = "ledger"
     layer      = "shared"
     managed-by = "terraform"
+    owner      = "ericklopezsh"
   }
 }
 
